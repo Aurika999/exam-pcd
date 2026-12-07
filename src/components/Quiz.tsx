@@ -17,37 +17,75 @@ function renderInline(text: string) {
     );
 }
 
+function correctKeysOf(q: QuizQuestion): OptionKey[] {
+  return Array.isArray(q.correctKey) ? q.correctKey : [q.correctKey];
+}
+
+function sameKeys(a: OptionKey[], b: OptionKey[]) {
+  return a.length === b.length && a.every((k) => b.includes(k));
+}
+
+/** "A", "A and B", "A, B and C" */
+function joinKeys(keys: OptionKey[]) {
+  const sorted = [...keys].sort();
+  return sorted.length > 1
+    ? `${sorted.slice(0, -1).join(", ")} and ${sorted[sorted.length - 1]}`
+    : sorted[0];
+}
+
 interface QuizProps {
   questions: QuizQuestion[];
 }
 
 export default function Quiz({ questions }: QuizProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
-  // Chosen option per question, keyed by question id.
-  const [answers, setAnswers] = useState<Record<number, OptionKey>>({});
+  // Chosen option(s) per question, keyed by question id.
+  const [answers, setAnswers] = useState<Record<number, OptionKey[]>>({});
+  // Options ticked on a multi-answer question before submitting.
+  const [pending, setPending] = useState<OptionKey[]>([]);
   // Question just answered (to play the confetti only once).
   const [lastAnsweredId, setLastAnsweredId] = useState<number | null>(null);
   const [finished, setFinished] = useState(false);
 
   const currentQuestion = questions[currentIndex];
-  const selectedKey = answers[currentQuestion.id] ?? null;
-  const isAnswered = selectedKey !== null;
-  const isCorrect = selectedKey === currentQuestion.correctKey;
+  const correctKeys = correctKeysOf(currentQuestion);
+  const isMulti = correctKeys.length > 1;
+  const selectedKeys = answers[currentQuestion.id] ?? null;
+  const isAnswered = selectedKeys !== null;
+  const isCorrect = isAnswered && sameKeys(selectedKeys, correctKeys);
 
   const answeredCount = questions.filter((q) => answers[q.id]).length;
-  const score = questions.filter((q) => answers[q.id] === q.correctKey).length;
+  const score = questions.filter(
+    (q) => answers[q.id] && sameKeys(answers[q.id], correctKeysOf(q)),
+  ).length;
   const unansweredCount = questions.length - answeredCount;
+
+  function submitAnswer(keys: OptionKey[]) {
+    setAnswers((prev) => ({ ...prev, [currentQuestion.id]: keys }));
+    setLastAnsweredId(currentQuestion.id);
+    setPending([]);
+  }
 
   function handleSelectOption(key: OptionKey) {
     if (isAnswered) return;
-    setAnswers((prev) => ({ ...prev, [currentQuestion.id]: key }));
-    setLastAnsweredId(currentQuestion.id);
+    if (!isMulti) {
+      submitAnswer([key]);
+      return;
+    }
+    setPending((prev) =>
+      prev.includes(key)
+        ? prev.filter((k) => k !== key)
+        : prev.length < correctKeys.length
+          ? [...prev, key]
+          : prev,
+    );
   }
 
   function goTo(index: number) {
     setCurrentIndex(index);
     setFinished(false);
     setLastAnsweredId(null);
+    setPending([]);
   }
 
   function handleNext() {
@@ -123,18 +161,27 @@ export default function Quiz({ questions }: QuizProps) {
               </div>
             </div>
 
-            <p className="quiz-question">{currentQuestion.question}</p>
+            <p className="quiz-question">{renderInline(currentQuestion.question)}</p>
+
+            {isMulti && (
+              <p className="quiz-multi-hint">
+                ☑ Select {correctKeys.length} options
+                {!isAnswered && ` (${pending.length}/${correctKeys.length} selected)`}
+              </p>
+            )}
 
             <div className="quiz-options">
               {currentQuestion.options.map((opt) => {
-                const isThisCorrect = opt.key === currentQuestion.correctKey;
-                const isThisSelected = opt.key === selectedKey;
+                const isThisCorrect = correctKeys.includes(opt.key);
+                const isThisSelected = Boolean(selectedKeys?.includes(opt.key));
 
                 let stateClass = "";
                 if (isAnswered) {
                   if (isThisCorrect) stateClass = " is-correct";
                   else if (isThisSelected) stateClass = " is-wrong";
                   else stateClass = " is-dimmed";
+                } else if (pending.includes(opt.key)) {
+                  stateClass = " is-pending";
                 }
 
                 return (
@@ -160,6 +207,9 @@ export default function Quiz({ questions }: QuizProps) {
                     {isAnswered && isThisCorrect && (
                       <span className="quiz-option-mark">✓</span>
                     )}
+                    {!isAnswered && pending.includes(opt.key) && (
+                      <span className="quiz-option-mark">☑</span>
+                    )}
                     {isAnswered && isThisSelected && !isThisCorrect && (
                       <span className="quiz-option-mark">✕</span>
                     )}
@@ -177,6 +227,16 @@ export default function Quiz({ questions }: QuizProps) {
 
             {!isAnswered && (
               <div className="quiz-skip-row">
+                {isMulti && (
+                  <button
+                    type="button"
+                    onClick={() => submitAnswer(pending)}
+                    disabled={pending.length !== correctKeys.length}
+                    className="quiz-btn quiz-btn--primary"
+                  >
+                    Submit answer
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleNext}
@@ -195,8 +255,8 @@ export default function Quiz({ questions }: QuizProps) {
               >
                 <div className="quiz-feedback-title">
                   {isCorrect
-                    ? `Correct! The answer is option ${currentQuestion.correctKey}.`
-                    : `You chose ${selectedKey}. The correct answer is option ${currentQuestion.correctKey}.`}
+                    ? `Correct! The answer is ${isMulti ? "options" : "option"} ${joinKeys(correctKeys)}.`
+                    : `You chose ${joinKeys(selectedKeys)}. The correct answer is ${isMulti ? "options" : "option"} ${joinKeys(correctKeys)}.`}
                 </div>
                 <p className="quiz-explanation-text">
                   {renderInline(currentQuestion.correctExplanation)}
@@ -205,16 +265,16 @@ export default function Quiz({ questions }: QuizProps) {
                 <p className="quiz-subnote">Why the other options are wrong:</p>
                 <ul className="quiz-wrong-list">
                   {currentQuestion.options
-                    .filter((o) => o.key !== currentQuestion.correctKey)
+                    .filter((o) => !correctKeys.includes(o.key))
                     .map((o) => (
                       <li
                         key={o.key}
                         className={
-                          o.key === selectedKey ? "is-selected" : undefined
+                          selectedKeys.includes(o.key) ? "is-selected" : undefined
                         }
                       >
                         <strong>{o.key}.</strong> {renderInline(o.whyWrong)}
-                        {o.key === selectedKey && " (your answer)"}
+                        {selectedKeys.includes(o.key) && " (your answer)"}
                       </li>
                     ))}
                 </ul>

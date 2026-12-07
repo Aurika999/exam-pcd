@@ -1,4 +1,4 @@
-export type OptionKey = "A" | "B" | "C" | "D";
+export type OptionKey = "A" | "B" | "C" | "D" | "E";
 
 export interface QuizOption {
   key: OptionKey;
@@ -16,7 +16,8 @@ export interface QuizQuestion {
   category: string;
   question: string;
   options: QuizOption[];
-  correctKey: OptionKey;
+  /** One key for a single-answer question, or several keys for a "select N" question. */
+  correctKey: OptionKey | OptionKey[];
   /** Why the correct option is correct. */
   correctExplanation: string;
 }
